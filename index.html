@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>六角消消乐</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 40%,#1b3451,transparent 66%),#090f21;color:#eef6ff;font:15px system-ui,"Microsoft YaHei",sans-serif;min-height:100svh;display:grid;place-items:center;user-select:none}
+#sky{position:fixed;inset:0;pointer-events:none;overflow:hidden}i{position:absolute;border-radius:50%;background:white}
+main{position:relative;width:min(94vw,580px);padding:12px 0;text-align:center}
+header,section,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:8px}
+h1{font-size:clamp(18px,4vw,23px);margin:0;letter-spacing:2px}
+button,dialog{color:inherit;background:#182940;border:1px solid #ffffff25;border-radius:16px;font:inherit}
+button{cursor:pointer;padding:9px 14px;touch-action:manipulation}button:hover{background:#26425c}button:disabled{opacity:.4}
+header button{width:39px;padding:6px;font-size:18px}
+section{margin:14px auto 6px;justify-content:space-evenly;color:#adc1da;font-size:13px}
+b{display:block;font:700 clamp(22px,4vh,34px) system-ui;font-variant-numeric:tabular-nums;color:white}#score{color:#70f2e1}#best{color:#ffd083}
+#board{display:block;margin:auto;width:min(100%,61svh);touch-action:none;cursor:crosshair;overflow:visible}
+#hint{color:#bcd1e7;font-size:13px;margin:8px 0 12px;height:20px}
+nav button{width:32%;padding:4px;touch-action:none;position:relative;background:#132139}
+nav svg{width:100%;height:clamp(62px,10svh,98px);display:block}
+.active{border-color:#74e6e0;background:#19394b;box-shadow:0 0 18px #3ddfca1a}
+footer{margin-top:13px;justify-content:center}footer button{min-width:30%}
+.primary{background:#79ecdb;color:#092e37;font-weight:bold}.primary:hover{background:#acf9ec}
+dialog{width:min(90vw,360px);padding:24px;line-height:1.8;text-align:center}dialog::backdrop{background:#050a19c9;backdrop-filter:blur(5px)}
+#message{white-space:pre-line;text-align:left;color:#cbdcef}
+.pop{transform-box:fill-box;transform-origin:center;animation:pop .42s forwards;pointer-events:none}
+@keyframes pop{30%{transform:scale(1.12);fill:white}100%{transform:scale(.1);opacity:0}}
+@media(max-height:660px){section{margin:4px}#board{width:min(94vw,54svh)}footer{margin-top:5px}#hint{margin:4px}}
+
+body{margin:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header button,footer button{min-height:44px;min-width:44px}
+#account{width:auto;max-width:27vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;padding:0 12px;vertical-align:top;color:#79ecdb}
+#auth input{width:100%;font:16px system-ui;padding:12px;color:white;background:#0c1b30;border:1px solid #456384;border-radius:10px;margin-bottom:12px}
+#auth label{display:block;text-align:left}
+#auth button{min-height:44px;margin:3px}
+#status{font-size:14px;color:#ffda9e;white-space:pre-line}
+#auth h2{margin:0 0 10px}
+#rankings{max-height:35svh;overflow:auto;text-align:left;padding-left:36px}
+#rankings span{float:right;color:#79ecdb}
+@media(max-width:600px),(max-height:760px){
+main{padding:6px 0}section{margin:5px 0}#hint{margin:6px 0;font-size:12px}
+#board{width:min(100%,max(210px,calc((100svh - 306px - env(safe-area-inset-top) - env(safe-area-inset-bottom))*1.125)))}
+nav svg{height:clamp(62px,10svh,80px)}footer{margin-top:8px}footer button{width:44%}
+header button{border-radius:13px}h1{letter-spacing:0}
+}
+@media(max-height:500px) and (orientation:landscape) and (min-width:570px){
+main{width:min(96vw,850px);display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:5px 14px}
+#board{grid-column:1;grid-row:1/6;width:min(100%,106svh)}
+header,section,nav,footer,#hint{grid-column:2;margin:0}
+#account{max-width:85px}nav svg{height:56px}
+}
+</style>
+<div id="sky"></div>
+<main>
+<header><h1>六角消消乐</h1><div><button id="account">登录</button> <button id="help" aria-label="玩法">?</button> <button id="reset" aria-label="重新开始">↻</button></div></header>
+<section><div>本局得分<b id="score">0</b></div><div>消除行数<b id="rows">0</b></div><div>最高分<b id="best">0</b></div></section>
+<svg id="board" viewBox="-225 -200 450 400" aria-label="六角棋盘"></svg>
+<div id="hint" aria-live="polite"></div>
+<nav id="tray"></nav>
+<footer><button id="rank">排行榜</button></footer>
+</main>
+<dialog id="modal"><h2 id="titleText"></h2><p id="message"></p><button id="cancel">继续游戏</button> <button class="primary" id="ok">好的</button></dialog>
+<dialog id="auth">
+<h2 id="heading"></h2>
+<form id="credentials" hidden>
+<label>昵称<input id="nickname" autocomplete="username" maxlength="16" required placeholder="2–16 位中文、字母、数字或下划线"></label>
+<label>密码<input id="password" type="password" autocomplete="current-password" required minlength="8" maxlength="64" placeholder="至少 8 位，请使用独立密码"></label>
+<button class="primary" id="submitAuth">登录</button><button type="button" id="switchMode">注册新账号</button>
+</form>
+<div id="status" role="status"></div><ol id="rankings" hidden></ol>
+<button id="logout" hidden>退出登录</button><button id="dismiss">关闭</button>
+</dialog>
+<script>
+'use strict'
+const $=id=>document.getElementById(id), board=$('board'),modal=$('modal')
+for(let i=0;i<145;i++){
+ const s=document.createElement('i')
+ s.style.cssText='left:'+Math.random()*100+'%;top:'+Math.random()*100+'%;width:'+(1+Math.random()*2)+'px;aspect-ratio:1;opacity:'+Math.random()*.45
+ $('sky').append(s)
+}
+const cells=[],lines=[],colors=['#55e4d1','#ffac65','#b296ff','#67bcff','#ff829f']
+for(let r=-5;r<=5;r++)for(let q=-5;q<=5;q++)if(Math.abs(q+r)<=5)cells.push([q,r])
+for(const axis of [(q,r)=>q,(q,r)=>r,(q,r)=>q+r])
+ for(let n=-5;n<=5;n++)lines.push(cells.filter(p=>axis(...p)===n).map(String))
+const valid=new Set(cells.map(String))
+const shapes=[
+ [[0,0],[1,0],[-1,0],[0,1]],[[0,0],[1,0],[0,-1],[-1,1]],
+ [[0,0],[1,0],[0,1],[1,-1]],[[0,0],[-1,0],[1,0],[2,0]],
+ [[0,0],[1,0],[-1,0],[1,1]],[[0,0],[1,0],[0,1],[-1,1]],
+ [[0,0],[-1,0],[0,1],[1,1]],[[0,0],[-1,0],[1,0],[-1,1]]
+]
+const turn=a=>a.map(([q,r])=>[-r,q+r])
+// Normalize translation, keeping different orientations distinct.
+function signature(a){
+ const x=Math.min(...a.map(p=>p[0])),y=Math.min(...a.map(p=>p[1]))
+ return a.map(([q,r])=>[q-x,r-y].join(',')).sort().join('|')
+}
+const tones=new Map(),types=[]
+const hues=[171,29,262,204,342,92,312,47,229,12]
+shapes.push([[0,0],[1,0],[-1,1],[1,1]],[[0,0]])
+for(const shape of shapes){
+ if(tones.has(signature(shape)))continue
+ const hue=hues[types.length]
+ types.push(shape)
+ let a=shape
+ for(const light of [63,67,71,74,70,66]){
+  const key=signature(a)
+  if(!tones.has(key))tones.set(key,'hsl('+hue+' 80% '+light+'%)')
+  a=turn(a)
+ }
+}
+function tint(a){return tones.get(signature(a))}
+function deal(){
+ let a=types[Math.floor(Math.random()*types.length)]
+ for(let j=Math.floor(Math.random()*6);j;j--)a=turn(a)
+ return {a}
+}
+const fresh=()=>({map:{},pieces:[shapes.at(-2),shapes[1],shapes.at(-1)].map(a=>({a})),score:0,rows:0})
+let g=fresh(),best=0,sel=0,drag=null,timer
+// Configure only the public project URL and publishable key.
+const projectUrl='https://piyqkgylyeuzoyuxxpng.supabase.co', publishableKey='sb_publishable_kTPFacwqlFqg0KJbSbAT3A_gBpKWEGe'
+let db,user=null,register=false,cloudBest=-1,epoch=0
+const storageKey=()=>user?'hex2:'+user.id:'starHex1'
+function loadGame(){
+ g=fresh();best=0;sel=0
+ try{let data=JSON.parse(localStorage.getItem(storageKey()));if(data){g=data.g;best=data.best;sel=data.sel}}catch{}
+}
+function save(){try{localStorage.setItem(storageKey(),JSON.stringify({g,best,sel}))}catch{}}
+function alias(name){
+ const bytes=new TextEncoder().encode(name.normalize('NFKC').toLowerCase())
+ return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')+'@hexplayers.example.com'
+}
+function mode(value){
+ register=value
+ $('heading').textContent=$('submitAuth').textContent=value?'注册':'登录'
+ $('switchMode').textContent=value?'已有账号':'注册新账号'
+ $('password').autocomplete=value?'new-password':'current-password'
+ $('status').textContent=value?'昵称不区分英文大小写。请记好密码，暂不支持自助找回。':''
+}
+async function syncScore(){
+ if(!user||cloudBest>=best)return
+ const id=epoch
+ try{
+ const {data,error}=await db.rpc('hex_score',{points:best})
+ if(error)throw error
+ if(epoch!==id)return
+ cloudBest=Math.max(cloudBest,data);best=Math.max(best,data);$('best').textContent=best;save()
+ }catch{if(epoch===id)note('最高分已保存在本机，云端同步失败')}
+}
+function changeUser(next){
+ if((next?.id||null)===(user?.id||null))return
+ epoch++;user=next;cloudBest=-1;drag=null
+ $('account').textContent=user?.user_metadata?.nickname|| (user?'我的账号':'登录')
+ modal.close();$('auth').close();loadGame();draw();syncScore()
+ if(!search(sel))endGame()
+}
+async function connect(){
+ if(!projectUrl||!publishableKey)return
+ try{
+ const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm')
+ db=createClient(projectUrl,publishableKey)
+ db.auth.onAuthStateChange((event,session)=>setTimeout(()=>changeUser(session?.user||null),0))
+ }catch{note('连接失败，当前为游客模式')}
+}
+$('switchMode').onclick=()=>mode(!register)
+$('dismiss').onclick=()=>$('auth').close()
+$('auth').onclose=()=>{$('password').value=''}
+$('credentials').onsubmit=async e=>{
+ e.preventDefault()
+ const name=$('nickname').value.trim().normalize('NFKC'),password=$('password').value
+ if(!/^[a-zA-Z0-9_一-鿿]{2,16}$/.test(name))return $('status').textContent='请输入 2–16 位中文、字母、数字或下划线'
+ if(new TextEncoder().encode(password).length>72)return $('status').textContent='密码过长，请缩短后再试'
+ const email=alias(name)
+ $('submitAuth').disabled=$('switchMode').disabled=true
+ $('status').textContent='正在连接…'
+ try{
+ const {data,error}=register?await db.auth.signUp({email,password,options:{data:{nickname:name}}}):await db.auth.signInWithPassword({email,password})
+ if(error||!data.session)throw error
+ changeUser(data.user)
+ }catch{$('status').textContent=register?'注册失败，请换个昵称或稍后重试':'登录失败，请检查昵称、密码和网络'}
+ finally{$('submitAuth').disabled=$('switchMode').disabled=false}
+}
+$('logout').onclick=async()=>{
+ const {error}=await db.auth.signOut({scope:'local'})
+ if(!error)changeUser(null);else $('status').textContent='退出失败，请稍后重试'
+}
+async function panel(rank){
+ mode(false)
+ $('heading').textContent=rank?'最高分排行':user?$('account').textContent:'登录'
+ $('credentials').hidden=rank||!!user||!db
+ $('logout').hidden=rank||!user
+ $('rankings').hidden=true
+ $('auth').showModal()
+ if(!db){$('status').textContent='云端服务尚未连接。现在可用游客模式游玩，成绩保存在本机。';return}
+ if(!rank){if(user){$('status').textContent='个人最高分 '+best+' · 对局进度保存在本机';syncScore()}return}
+ $('status').textContent='正在加载…'
+ const {data,error}=await db.from('hex_scores').select('nickname,best').gt('best',0).order('best',{ascending:false}).order('nickname').limit(50)
+ if(!$('auth').open||$('heading').textContent!=='最高分排行')return
+ $('status').textContent=error?'暂时无法读取排行榜':data.length?'个人最佳 · 前 50 名':'还没有上榜记录'
+ if(error)return
+ $('rankings').replaceChildren()
+ for(const row of data){
+ const item=document.createElement('li'),score=document.createElement('span')
+ score.textContent=row.best;item.append(score,document.createTextNode(row.nickname));$('rankings').append(item)
+ }
+ $('rankings').hidden=false
+}
+$('account').onclick=()=>panel(false)
+$('rank').onclick=()=>panel(true)
+window.addEventListener('online',syncScore)
+loadGame()
+function fit(a,[q,r]){
+ const keys=a.map(([x,y])=>String([q+x,r+y]))
+ return keys.every(k=>valid.has(k)&&g.map[k]===undefined)?keys:null
+}
+function full(keys){return lines.filter(l=>l.every(k=>g.map[k]!==undefined||keys.includes(k)))}
+function search(start){
+ for(let i=0;i<3;i++){
+  const index=(start+i)%3
+  if(cells.some(p=>fit(g.pieces[index].a,p)))return {index}
+ }
+ return null
+}
+const xy=([q,r])=>[40*q+20*r,20*Math.sqrt(3)*r]
+function hex(p,color,dot=false,cls=''){
+ const [x,y]=xy(p)
+ return '<g transform="translate('+x+' '+y+')"><path class="'+cls+'" d="M0 -21L18 -10.5V10.5L0 21L-18 10.5V-10.5Z" fill="'+color+'" stroke="'+(color==='#213650'?'#36516e':'#ffffff60')+'" stroke-width="1.6" stroke-linejoin="round"/>'+(dot?'<circle r="4" fill="#10223b"/>':'')+'</g>'
+}
+function warning(a,[q,r]){
+ const [x,y]=xy([q,r])
+ let occupied=false,out=false
+ let overlay=a.map(([u,v],j)=>{
+  const k=String([q+u,r+v]),[cx,cy]=xy([q+u,r+v])
+  const blocked=!valid.has(k)||g.map[k]!==undefined
+  if(!valid.has(k))out=true
+  else if(blocked)occupied=true
+  return '<g transform="translate('+cx+' '+cy+')"><path d="M0 -20L17 -10V10L0 20L-17 10V-10Z" fill="#cb1238" fill-opacity="'+(blocked?.78:.32)+'" stroke="#ff8793" stroke-width="2.5" '+(blocked?'':'stroke-dasharray="4 2"')+'/>'+
+   (blocked?'<path d="M-6 -6L6 6M6 -6L-6 6" stroke="white" stroke-width="3.5" stroke-linecap="round"/>':'')+'</g>'
+ }).join('')
+ const msg=occupied&&out?'重叠且越界':out?'超出棋盘':'格子已占用'
+ const bx=Math.max(-160,Math.min(160,x)),by=y< -139?y+47:y-47
+ return '<g pointer-events="none"><svg x="-224" y="-199" width="448" height="398" viewBox="-224 -199 448 398" overflow="hidden">'+overlay+'</svg><circle cx="'+x+'" cy="'+y+'" r="14" fill="none" stroke="white" stroke-width="2"/><g transform="translate('+bx+' '+by+')"><rect x="-61" y="-13" width="122" height="26" rx="9" fill="#941633" stroke="#ffabb5"/><text text-anchor="middle" y="4.5" font-size="12" font-weight="bold" fill="white">无法放置 · '+msg+'</text></g></g>'
+}
+function preview(p){
+ const {a}=g.pieces[sel],keys=p&&fit(a,p),clear=keys?new Set(full(keys).flat()):new Set()
+ board.style.cursor=p&&!keys?'not-allowed':'crosshair'
+ board.innerHTML=cells.map(point=>{
+ const k=String(point)
+ return hex(point,clear.has(k)?'#fff3b8':keys?.includes(k)?tint(a):colors[g.map[k]]||g.map[k]||'#213650',keys&&String(p)===k)
+ }).join('')+(p&&!keys?warning(a,p):'')
+}
+function note(s='点选棋子再点棋盘，或拖动棋子对准落点'){
+ clearTimeout(timer);$('hint').textContent=s
+ if(arguments.length)timer=setTimeout(()=>note(),2400)
+}
+function draw(){
+ preview();note();save()
+ $('score').textContent=g.score;$('best').textContent=best;$('rows').textContent=g.rows
+ $('tray').innerHTML=g.pieces.map(({a},i)=>{
+ const [x,y]=[0,1].map(d=>{const v=a.map(p=>xy(p)[d]);return (Math.min(...v)+Math.max(...v))/2})
+ return '<button aria-label="棋子 '+(i+1)+'" data-i="'+i+'" class="'+(i===sel?'active':'')+'"><svg viewBox="'+(x-86)+' '+(y-76)+' 172 152">'+a.map((p,j)=>hex(p,tint(a),!j)).join('')+'</svg></button>'
+ }).join('')
+}
+function place(p){
+ const piece=g.pieces[sel],keys=fit(piece.a,p)
+ if(!keys){preview(p);note('这里放不下，换个位置或换块棋子');return}
+ const cleared=full(keys),removed=new Set(cleared.flat())
+ keys.forEach(k=>g.map[k]=tint(piece.a))
+ removed.forEach(k=>delete g.map[k])
+ const points=100*cleared.length**2
+ g.score+=points;g.rows+=cleared.length;best=Math.max(best,g.score)
+ g.pieces[sel]=deal()
+ if(points)syncScore()
+ const next=search(sel)
+ if(next)sel=next.index
+ draw()
+ if(points){
+ board.insertAdjacentHTML('beforeend',cells.filter(p=>removed.has(String(p))).map(p=>hex(p,'#ffdf87',false,'pop')).join(''))
+ note('消除 '+cleared.length+' 行　+'+points+' 分')
+ }
+ if(!next)endGame()
+}
+function ask(title,msg,label,action,back){
+ $('titleText').textContent=title;$('message').textContent=msg;$('ok').textContent=label
+ $('cancel').hidden=!back;$('cancel').textContent=back||''
+ $('cancel').onclick=()=>{modal.close()}
+ $('ok').onclick=()=>{modal.close();action?.()}
+ modal.showModal()
+}
+function restart(){g=fresh();sel=0;draw()}
+function endGame(){ask('本局结束','三块棋子都无处可放了。\n本局消除 '+g.rows+' 行，获得 '+g.score+' 分。','再来一局',restart)}
+$('help').onclick=()=>ask('玩法','选择四格棋子或单格棋子，点棋盘指定黑点的位置，也可以直接拖放。每放一块就补一块。红叉表示重叠或越界。\n\n横向、左斜或右斜填满整条线就会消除，颜色不限。一次消除 1 / 2 / 3 行分别得 100 / 400 / 900 分。\n\n棋子朝向固定。三块棋子都无处可放时自动结算。','知道了')
+$('reset').onclick=()=>ask('重新开始？','当前进度会清空，最高分保留。','重新开始',restart,'继续游戏')
+let trayTouch=false,originY=0
+function target(e){
+ const offset=trayTouch&&e.pointerType==='touch'?Math.min(58,Math.max(0,originY-e.clientY-10)):0
+ if(trayTouch&&e.pointerType==='touch'&&originY-e.clientY<12)return
+
+ const {x,y}=new DOMPoint(e.clientX,e.clientY-offset).matrixTransform(board.getScreenCTM().inverse())
+ return cells.find(p=>{const [a,b]=xy(p),dx=Math.abs(x-a),dy=Math.abs(y-b);return dx<=20&&dx+Math.sqrt(3)*dy<=40.001})
+}
+$('tray').onpointerdown=e=>{
+ const b=e.target.closest('button');if(!b||drag||!e.isPrimary)return
+ trayTouch=true;originY=e.clientY;sel=+b.dataset.i;drag=e.pointerId;$('tray').setPointerCapture(drag);draw()
+}
+$('tray').onclick=e=>{if(e.detail===0){sel=+e.target.closest('button').dataset.i;draw()}}
+board.onpointerdown=e=>{if(e.isPrimary&&drag===null){trayTouch=false;drag=e.pointerId;board.setPointerCapture(drag);preview(target(e))}}
+document.onpointermove=e=>{if(e.pointerId===drag||(!drag&&e.pointerType==='mouse'&&board.contains(e.target)))preview(target(e))}
+board.onpointerleave=()=>{if(drag===null)preview()}
+document.onpointerup=e=>{if(e.pointerId!==drag)return;drag=null;const p=target(e);if(p)place(p);else preview()}
+document.onpointercancel=()=>{drag=null;preview()}
+draw();if(!search(sel))endGame()
+connect()
+</script></html>
+
+
+
+
+
