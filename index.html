@@ -109,10 +109,25 @@ for(const shape of shapes){
  }
 }
 function tint(a){return tones.get(signature(a))}
-function deal(){
- let a=types[Math.floor(Math.random()*types.length)]
- for(let j=Math.floor(Math.random()*6);j;j--)a=turn(a)
- return {a}
+// Pick a shape first so symmetric pieces retain their original weight.
+const orientations=types.map(shape=>{
+ const unique=new Map()
+ for(let i=0;i<6;i++,shape=turn(shape))unique.set(signature(shape),shape)
+ return [...unique.entries()]
+})
+const pick=list=>list[Math.floor(Math.random()*list.length)]
+function deal(slot){
+ const occupied=new Set(g.pieces.filter((_,i)=>i!==slot).map(p=>signature(p.a)))
+ const choices=orientations.map(group=>group.filter(([key])=>!occupied.has(key))).filter(group=>group.length)
+ return {a:pick(pick(choices))[1]}
+}
+function repairTray(){
+ const seen=new Set()
+ g.pieces.forEach((piece,i)=>{
+  const key=signature(piece.a)
+  if(seen.has(key))g.pieces[i]=deal(i)
+  seen.add(signature(g.pieces[i].a))
+ })
 }
 const fresh=()=>({map:{},pieces:[shapes.at(-2),shapes[1],shapes.at(-1)].map(a=>({a})),score:0,rows:0})
 let g=fresh(),best=0,sel=0,drag=null,timer
@@ -122,7 +137,7 @@ let db,user=null,register=false,cloudBest=-1,epoch=0
 const storageKey=()=>user?'hex2:'+user.id:'starHex1'
 function loadGame(){
  g=fresh();best=0;sel=0
- try{let data=JSON.parse(localStorage.getItem(storageKey()));if(data){g=data.g;best=data.best;sel=data.sel}}catch{}
+ try{let data=JSON.parse(localStorage.getItem(storageKey()));if(data){g=data.g;best=data.best;sel=data.sel;repairTray()}}catch{}
 }
 function save(){try{localStorage.setItem(storageKey(),JSON.stringify({g,best,sel}))}catch{}}
 function alias(name){
@@ -268,7 +283,7 @@ function place(p){
  removed.forEach(k=>delete g.map[k])
  const points=100*cleared.length**2
  g.score+=points;g.rows+=cleared.length;best=Math.max(best,g.score)
- g.pieces[sel]=deal()
+ g.pieces[sel]=deal(sel)
  if(points)syncScore()
  const next=search(sel)
  if(next)sel=next.index
@@ -288,7 +303,7 @@ function ask(title,msg,label,action,back){
 }
 function restart(){g=fresh();sel=0;draw()}
 function endGame(){ask('本局结束','三块棋子都无处可放了。\n本局消除 '+g.rows+' 行，获得 '+g.score+' 分。','再来一局',restart)}
-$('help').onclick=()=>ask('玩法','选择四格棋子或单格棋子，点棋盘指定黑点的位置，也可以直接拖放。每放一块就补一块。红叉表示重叠或越界。\n\n横向、左斜或右斜填满整条线就会消除，颜色不限。一次消除 1 / 2 / 3 行分别得 100 / 400 / 900 分。\n\n棋子朝向固定。三块棋子都无处可放时自动结算。','知道了')
+$('help').onclick=()=>ask('玩法','选择四格棋子或单格棋子，点棋盘指定黑点的位置，也可以直接拖放。每放一块就补一块。红叉表示重叠或越界。\n\n横向、左斜或右斜填满整条线就会消除，颜色不限。一次消除 1 / 2 / 3 行分别得 100 / 400 / 900 分。\n\n棋子朝向固定，备选区不会出现形状与朝向完全相同的棋子。三块棋子都无处可放时自动结算。','知道了')
 $('reset').onclick=()=>ask('重新开始？','当前进度会清空，最高分保留。','重新开始',restart,'继续游戏')
 let trayTouch=false,originY=0
 function target(e){
