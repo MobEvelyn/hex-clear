@@ -54,6 +54,8 @@ header,section,nav,footer,#hint{grid-column:2;margin:0}
 #auth input[aria-invalid=true]{border-color:#ff889e;outline:1px solid #ff889e}
 #auth small{display:block;color:#ffb2bf;text-align:left;line-height:1.45;margin:-5px 0 12px}
 #auth small:empty{display:none}
+#auth #nickHelp{color:#bcd1e7}
+#nicknameError:not(:empty)+#nickHelp{display:none}
 #auth{max-height:90dvh;overflow:auto}
 </style>
 <div id="sky"></div>
@@ -70,7 +72,7 @@ header,section,nav,footer,#hint{grid-column:2;margin:0}
 <div id="welcome">六角消消乐 · 登录后游玩</div>
 <h2 id="heading"></h2>
 <form id="credentials" novalidate hidden>
-<label>昵称（2–16 位）<input aria-describedby="nicknameError" id="nickname" autocomplete="username" maxlength="16" required placeholder="2–16 位中文、字母、数字或下划线"></label><small id="nicknameError" role="alert"></small>
+<label>昵称（2–16 位）<input aria-describedby="nickHelp nicknameError" minlength="2" id="nickname" autocomplete="username" maxlength="16" required placeholder="2–16 位中文、字母、数字或下划线"></label><small id="nicknameError" role="alert"></small><small id="nickHelp">昵称不能少于 2 位，例如「66」。</small>
 <label>密码（至少 8 位）<input aria-describedby="passwordError" id="password" type="password" autocomplete="current-password" required minlength="8" maxlength="64" placeholder="至少 8 位，请使用独立密码"></label><small id="passwordError" role="alert"></small>
 <button type="submit" class="primary" id="submitAuth">登录</button><button type="button" id="switchMode">注册新账号</button>
 </form>
@@ -267,7 +269,15 @@ function clearField(id){
  $(id+'Error').textContent=''
 }
 function clearFields(){clearField('nickname');clearField('password')}
-for(const id of ['nickname','password'])$(id).oninput=()=>clearField(id)
+$('password').oninput=()=>clearField('password')
+$('nickname').oninput=$('nickname').oncompositionend=e=>{
+ if(e.isComposing)return
+ clearField('nickname')
+ if($('nickname').value.trim().normalize('NFKC').length===1){
+  $('nickname').setAttribute('aria-invalid','true')
+  $('nicknameError').textContent=$('nickHelp').textContent
+ }
+}
 function invalid(id,message){
  $(id).setAttribute('aria-invalid','true')
  $(id+'Error').textContent=message
@@ -284,7 +294,7 @@ $('credentials').onsubmit=async e=>{
  clearFields()
  $('status').textContent=''
  const name=$('nickname').value.trim().normalize('NFKC'),password=$('password').value
- if(name.length<2)return invalid('nickname','昵称至少需要 2 位，例如「66」。')
+ if(name.length<2)return invalid('nickname','昵称不能少于 2 位，例如「66」。')
  if(!/^[a-zA-Z0-9_一-鿿]{2,16}$/.test(name))return invalid('nickname','只能用 2–16 位中文、英文字母、数字或下划线。')
  if(password.length<8)return invalid('password','密码至少需要 8 位。')
  if(new TextEncoder().encode(password).length>72)return invalid('password','密码过长，请缩短后再试。')
