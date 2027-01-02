@@ -67,7 +67,7 @@ header,section,nav,footer,#hint{grid-column:2;margin:0}
 <button class="primary" id="submitAuth">登录</button><button type="button" id="switchMode">注册新账号</button>
 </form>
 <div id="status" role="status"></div><ol id="rankings" hidden></ol>
-<button id="logout" hidden>退出登录</button><button id="dismiss">关闭</button>
+<button id="logout" hidden>退出登录</button><button id="retry" hidden>重新连接</button><button id="dismiss">关闭</button>
 </dialog>
 <script>
 'use strict'
@@ -168,13 +168,31 @@ function changeUser(next){
  modal.close();$('auth').close();loadGame();draw();syncScore()
  if(!search(sel))endGame()
 }
-async function connect(){
- if(!projectUrl||!publishableKey)return
- try{
- const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm')
- db=createClient(projectUrl,publishableKey)
- db.auth.onAuthStateChange((event,session)=>setTimeout(()=>changeUser(session?.user||null),0))
- }catch{note('连接失败，当前为游客模式')}
+let connecting=null,attempt=0,panelId=0,ranking=false
+const sdkUrl='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'
+async function initCloud(){
+ for(let n=0;n<2;n++){
+  let timeout
+  try{
+   const url=attempt++===0?sdkUrl:sdkUrl+'?retry='+Date.now()
+   const {createClient}=await Promise.race([
+    import(url),
+    new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('timeout')),9000)})
+   ])
+   const client=createClient(projectUrl,publishableKey)
+   client.auth.onAuthStateChange((event,session)=>setTimeout(()=>changeUser(session?.user||null),0))
+   db=client
+   return
+  }catch{
+   if(!navigator.onLine||n===1)return
+   await new Promise(resolve=>setTimeout(resolve,600))
+  }finally{clearTimeout(timeout)}
+ }
+}
+function connect(){
+ if(db)return Promise.resolve()
+ if(!connecting)connecting=initCloud().finally(()=>{connecting=null})
+ return connecting
 }
 $('switchMode').onclick=()=>mode(!register)
 $('dismiss').onclick=()=>$('auth').close()
@@ -199,17 +217,32 @@ $('logout').onclick=async()=>{
  if(!error)changeUser(null);else $('status').textContent='退出失败，请稍后重试'
 }
 async function panel(rank){
+ const request=++panelId
+ ranking=rank
+ $('retry').hidden=true
  mode(false)
  $('heading').textContent=rank?'最高分排行':user?$('account').textContent:'登录'
  $('credentials').hidden=rank||!!user||!db
  $('logout').hidden=rank||!user
  $('rankings').hidden=true
- $('auth').showModal()
- if(!db){$('status').textContent='云端服务尚未连接。现在可用游客模式游玩，成绩保存在本机。';return}
+ if(!$('auth').open)$('auth').showModal()
+ if(!db){
+  $('status').textContent='正在连接云端，请稍候…'
+  await connect()
+  if(request!==panelId||!$('auth').open)return
+  if(!db){
+   $('status').textContent='连接暂时失败，请检查网络后重试。也可以关闭窗口继续游客游戏。'
+   $('retry').hidden=false
+   return
+  }
+  $('status').textContent=''
+  $('credentials').hidden=rank||!!user
+ }
  if(!rank){if(user){$('status').textContent='个人最高分 '+best+' · 对局进度保存在本机';syncScore()}return}
  $('status').textContent='正在加载…'
  const {data,error}=await db.from('hex_scores').select('nickname,best').gt('best',0).order('best',{ascending:false}).order('nickname').limit(50)
- if(!$('auth').open||$('heading').textContent!=='最高分排行')return
+ if(request!==panelId||!$('auth').open)return
+ $('retry').hidden=!error
  $('status').textContent=error?'暂时无法读取排行榜':data.length?'个人最佳 · 前 50 名':'还没有上榜记录'
  if(error)return
  $('rankings').replaceChildren()
@@ -221,7 +254,12 @@ async function panel(rank){
 }
 $('account').onclick=()=>panel(false)
 $('rank').onclick=()=>panel(true)
-window.addEventListener('online',syncScore)
+$('retry').onclick=()=>panel(ranking)
+window.addEventListener('online',()=>{
+ if($('auth').open&&!$('retry').hidden)panel(ranking)
+ else if(!db)connect()
+ else syncScore()
+})
 loadGame()
 function fit(a,[q,r]){
  const keys=a.map(([x,y])=>String([q+x,r+y]))
