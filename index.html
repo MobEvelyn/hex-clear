@@ -116,8 +116,8 @@ const orientations=types.map(shape=>{
  return [...unique.entries()]
 })
 const pick=list=>list[Math.floor(Math.random()*list.length)]
-function deal(slot){
- const occupied=new Set(g.pieces.filter((_,i)=>i!==slot).map(p=>signature(p.a)))
+function deal(){
+ const occupied=new Set(g.pieces.map(p=>signature(p.a)))
  const choices=orientations.map(group=>group.filter(([key])=>!occupied.has(key))).filter(group=>group.length)
  return {a:pick(pick(choices))[1]}
 }
@@ -125,7 +125,7 @@ function repairTray(){
  const seen=new Set()
  g.pieces.forEach((piece,i)=>{
   const key=signature(piece.a)
-  if(seen.has(key))g.pieces[i]=deal(i)
+  if(seen.has(key))g.pieces[i]=deal()
   seen.add(signature(g.pieces[i].a))
  })
 }
@@ -283,7 +283,7 @@ function place(p){
  removed.forEach(k=>delete g.map[k])
  const points=100*cleared.length**2
  g.score+=points;g.rows+=cleared.length;best=Math.max(best,g.score)
- g.pieces[sel]=deal(sel)
+ g.pieces[sel]=deal()
  if(points)syncScore()
  const next=search(sel)
  if(next)sel=next.index
