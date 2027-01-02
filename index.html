@@ -60,7 +60,34 @@ header,section,nav,footer,#hint{grid-column:2;margin:0}
 nav button.blocked svg{opacity:.35}
 #hint.warn{color:#ffd078}#hint.critical{color:#ff8d99}
 @media(max-width:360px){#hint{font-size:11px}}
-</style>
+#bonus{background:#101e34;border:1px solid #354962;border-radius:18px;padding:0 12px 6px;margin-top:10px;text-align:left}
+#bonus div,#legend div{display:flex;align-items:center;justify-content:space-between}
+#bonus>div{height:36px;font-weight:bold}
+#bonus small{font-weight:400;color:#adc1da}
+#legend{display:grid;grid-template-columns:repeat(3,1fr);column-gap:10px}
+#legend div{border-top:1px solid #263950;height:36px;color:var(--tone);font-weight:bold;gap:3px}
+#legend svg{width:44%;height:95%}
+#legend span{display:none}
+#legend strong{font-size:17px}
+footer button{width:43%}
+@media(max-width:779px) and (min-height:501px){
+#board{width:min(100%,max(260px,calc((100svh - 446px)*1.125)))}
+nav svg{height:clamp(54px,8svh,76px)}
+}
+@media(max-width:360px),(max-height:710px){
+#bonus{padding:0 7px 4px;margin-top:6px}#legend{column-gap:6px}#legend div,#bonus>div{height:29px;font-size:13px}#legend strong{font-size:15px}
+}
+@media(min-width:780px) and (min-height:501px){
+main{width:min(94vw,830px);display:grid;grid-template-columns:1fr 260px;align-items:center;column-gap:30px}
+main>*{grid-column:1}
+#bonus{grid-column:2;grid-row:1/7;margin:0;padding:0 16px 8px}
+#legend{display:block}
+#legend div,#bonus>div{height:clamp(43px,7.3svh,64px);gap:8px;font-size:16px}
+#legend svg{width:58px}#legend span{display:block;flex:1;font-size:14px;color:#eef6ff;font-weight:400}#legend strong{font-size:21px}
+#board{width:min(100%,max(220px,calc((100svh - 335px)*1.12)))}
+}
+@media(max-height:500px) and (min-width:570px){#bonus{grid-column:2}#board{grid-row:1/7}}
+@media(max-width:779px) and (max-height:640px) and (min-height:501px){main{padding:2px 0}#board{width:min(100%,calc((100svh - 367px)*1.125))}#legend div,#bonus>div{height:25px}nav svg{height:48px}footer{margin-top:4px}}</style>
 <div id="sky"></div>
 <main id="game" hidden inert>
 <header><h1>六角消消乐</h1><div><button id="account">登录</button> <button id="help" aria-label="玩法">?</button> <button id="reset" aria-label="重新开始">↻</button></div></header>
@@ -69,7 +96,7 @@ nav button.blocked svg{opacity:.35}
 <div id="hint" aria-live="polite"></div>
 <nav id="tray"></nav>
 <footer><button id="moves" class="primary" hidden>查看落点</button><button id="rank">排行榜</button></footer>
-</main>
+<aside id="bonus"><div>消除奖励<small>每格加分</small></div><article id="legend"></article></aside></main>
 <dialog id="modal"><h2 id="titleText"></h2><p id="message"></p><button id="cancel">继续游戏</button> <button class="primary" id="ok">好的</button></dialog>
 <dialog id="auth">
 <div id="welcome">六角消消乐 · 登录后游玩</div>
@@ -419,6 +446,18 @@ function hex(p,color,dot=false,cls=''){
  const [x,y]=xy(p)
  return '<g transform="translate('+x+' '+y+')"><path class="'+cls+'" d="M0 -21L18 -10.5V10.5L0 21L-18 10.5V-10.5Z" fill="'+color+'" stroke="'+(color==='#213650'?'#36516e':'#ffffff60')+'" stroke-width="1.6" stroke-linejoin="round"/>'+(dot?'<circle r="4" fill="#10223b"/>':'')+'</g>'
 }
+const rewards=[3,10,5,2,3,5,3,8,1]
+const titles=['短 T 形','海星','菱形','直线','长折角','折线','反向短 T 形','门形','单格']
+const byColor=new Map()
+$('legend').innerHTML=orientations.map((group,i)=>{
+ for(const [,shape] of group)byColor.set(tint(shape),rewards[i])
+ const a=group[0][1],color=tint(a),letter='ABCDEFGHI'[i]
+ const [x,y]=[0,1].map(d=>{const v=a.map(p=>xy(p)[d]);return (Math.min(...v)+Math.max(...v))/2})
+ return '<div style="--tone:'+color+'"><svg viewBox="'+(x-84)+' '+(y-62)+' 168 124">'+a.map(p=>hex(p,color)).join('')+'</svg>'+letter+'<span>'+titles[i]+'</span><strong>+'+rewards[i]+'</strong></div>'
+}).join('')
+function colorBonus(cleared){
+ return cleared.flat().reduce((sum,k)=>sum+(byColor.get(g.map[k])??rewards[g.map[k]]??0),0)
+}
 function warning(a,[q,r]){
  const [x,y]=xy([q,r])
  let occupied=false,out=false
@@ -449,7 +488,7 @@ function guidance(){
  const prefix=risk==='critical'?'濒死 · ':risk?'危险 · ':''
  if(!spots[sel]?.length)return prefix+'当前棋子无处可放，请换一块'
  if(showHints)return prefix+'绿色圆点标出可放位置（'+spots[sel].length+' 处）'
- return risk?prefix+'可选位置有限，请谨慎落子':'点选棋子再点棋盘，或拖动棋子对准落点'
+ return risk?prefix+'仅剩 '+spots.flat().length+' 个可用落点':'点选棋子再点棋盘，或拖动棋子对准落点'
 }
 $('moves').onclick=()=>{showHints=!showHints;draw()}
 function preview(p){
@@ -481,8 +520,9 @@ function place(p){
  if(!keys){preview(p);note('这里放不下，换个位置或换块棋子');return}
  const cleared=full(keys),removed=new Set(cleared.flat())
  keys.forEach(k=>g.map[k]=tint(piece.a))
+ const bonus=colorBonus(cleared)
  removed.forEach(k=>delete g.map[k])
- const points=100*cleared.length**2
+ const points=100*cleared.length**2+bonus
  g.score+=points;g.rows+=cleared.length;best=Math.max(best,g.score)
  showHints=false;g.pieces[sel]=deal(g.pieces,sel)
  if(points)syncScore()
@@ -491,7 +531,7 @@ function place(p){
  draw()
  if(points){
  board.insertAdjacentHTML('beforeend',cells.filter(p=>removed.has(String(p))).map(p=>hex(p,'#ffdf87',false,'pop')).join(''))
- note('消除 '+cleared.length+' 行　+'+points+' 分')
+ note('消除 '+cleared.length+' 行　+'+points+' 分（含颜色奖励 '+bonus+'）')
  }
  if(!next)endGame()
 }
@@ -504,7 +544,7 @@ function ask(title,msg,label,action,back){
 }
 function restart(){if(!user)return;showHints=false;g=fresh();sel=0;draw()}
 function endGame(){ask('本局结束','三块棋子都无处可放了。\n本局消除 '+g.rows+' 行，获得 '+g.score+' 分。','再来一局',restart)}
-$('help').onclick=()=>ask('玩法','选择四格棋子或单格棋子，点棋盘指定黑点的位置，也可以直接拖放。每放一块就补一块。红叉表示重叠或越界。\n\n横向、左斜或右斜填满整条线就会消除，颜色不限。一次消除 1 / 2 / 3 行分别得 100 / 400 / 900 分。\n\n棋子朝向固定，三块棋子类型各不相同。变暗表示无处可放，危险时可查看所选棋子的落点。本局低于 2000 分时，部分四格补牌会参考盘面。三块棋子都无处可放时自动结算。','知道了')
+$('help').onclick=()=>ask('玩法','选择四格棋子或单格棋子，点棋盘指定黑点的位置，也可以直接拖放。每放一块就补一块。红叉表示重叠或越界。\n\n横向、左斜或右斜填满整条线就会消除，颜色不限。一次消除 1 / 2 / 3 行基础分分别为 100 / 400 / 900 分。每条线的每格再按颜色加分，交叉格按所属消除线分别计分。\n\n棋子朝向固定，三块棋子类型各不相同。变暗表示无处可放，危险时可查看所选棋子的落点。本局低于 2000 分时，部分四格补牌会参考盘面。三块棋子都无处可放时自动结算。','知道了')
 $('reset').onclick=()=>ask('重新开始？','当前进度会清空，最高分保留。','重新开始',restart,'继续游戏')
 let trayTouch=false,originY=0
 function target(e){
