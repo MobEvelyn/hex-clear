@@ -57,6 +57,9 @@ header,section,nav,footer,#hint{grid-column:2;margin:0}
 #auth #nickHelp{color:#bcd1e7}
 #nicknameError:not(:empty)+#nickHelp{display:none}
 #auth{max-height:90dvh;overflow:auto}
+nav button.blocked svg{opacity:.35}
+#hint.warn{color:#ffd078}#hint.critical{color:#ff8d99}
+@media(max-width:360px){#hint{font-size:11px}}
 </style>
 <div id="sky"></div>
 <main id="game" hidden inert>
@@ -65,7 +68,7 @@ header,section,nav,footer,#hint{grid-column:2;margin:0}
 <svg id="board" viewBox="-225 -200 450 400" aria-label="六角棋盘"></svg>
 <div id="hint" aria-live="polite"></div>
 <nav id="tray"></nav>
-<footer><button id="rank">排行榜</button></footer>
+<footer><button id="moves" class="primary" hidden>查看落点</button><button id="rank">排行榜</button></footer>
 </main>
 <dialog id="modal"><h2 id="titleText"></h2><p id="message"></p><button id="cancel">继续游戏</button> <button class="primary" id="ok">好的</button></dialog>
 <dialog id="auth">
@@ -162,17 +165,50 @@ const orientations=types.map(shape=>{
  return [...unique.entries()]
 })
 const pick=list=>list[Math.floor(Math.random()*list.length)]
-function deal(hand=g.pieces){
+const families=new Map()
+orientations.forEach((group,i)=>group.forEach(([key])=>families.set(key,i)))
+const family=a=>families.get(signature(a))
+const protection=score=>score<1000?.6:score<1500?.4:score<2000?.2:0
+function adapted(groups){
+ const gaps=lines.map(line=>line.filter(k=>g.map[k]===undefined)).filter(l=>l.length>0&&l.length<=4)
+ const ranked=[]
+ for(const [,a] of groups.flat()){
+  let count=0,quality=0
+  for(const p of cells){
+   const keys=fit(a,p)
+   if(!keys)continue
+   count++
+   let clears=0,partial=0
+   for(const gap of gaps){
+    const hits=gap.filter(k=>keys.includes(k)).length
+    if(hits===gap.length)clears++
+    else partial+=hits/gap.length
+   }
+   quality=Math.max(quality,clears*100+partial*3)
+  }
+  if(count)ranked.push({a,value:quality+Math.log2(count+1)})
+ }
+ if(!ranked.length)return null
+ ranked.sort((a,b)=>b.value-a.value)
+ const limit=ranked[Math.min(2,ranked.length-1)].value
+ return pick(ranked.filter(x=>x.value>=limit)).a
+}
+function deal(hand,slot=-1){
  const occupied=new Set(hand.map(p=>signature(p.a)))
- const choices=orientations.map(group=>group.filter(([key])=>!occupied.has(key))).filter(group=>group.length)
- return {a:pick(pick(choices))[1]}
+ const held=new Set(hand.filter((_,i)=>i!==slot).map(p=>family(p.a)))
+ // Keep the old single-cell draw independent of protection and type filtering.
+ const pool=orientations.map(group=>group.filter(([k])=>!occupied.has(k))).filter(group=>group.length)
+ const roll=pick(pool)
+ if(roll[0][1].length===1)return {a:roll[0][1]}
+ const groups=pool.filter(group=>group[0][1].length===4&&!held.has(family(group[0][1])))
+ const preferred=slot>=0&&Math.random()<protection(g.score)?adapted(groups):null
+ return {a:preferred||pick(pick(groups))[1]}
 }
 function repairTray(){
  const seen=new Set()
  g.pieces.forEach((piece,i)=>{
-  const key=signature(piece.a)
-  if(seen.has(key))g.pieces[i]=deal()
-  seen.add(signature(g.pieces[i].a))
+  if(seen.has(family(piece.a)))g.pieces[i]=deal(g.pieces,i)
+  seen.add(family(g.pieces[i].a))
  })
 }
 function fresh(){
@@ -221,7 +257,7 @@ async function syncScore(){
 }
 function changeUser(next){
  if((next?.id||null)===(user?.id||null))return
- epoch++;user=next;cloudBest=-1;drag=null
+ showHints=false;epoch++;user=next;cloudBest=-1;drag=null
  $('account').textContent=user?.user_metadata?.nickname|| (user?'我的账号':'登录')
  modal.close()
  $('game').hidden=$('game').inert=!user
@@ -398,24 +434,45 @@ function warning(a,[q,r]){
  const bx=Math.max(-160,Math.min(160,x)),by=y< -139?y+47:y-47
  return '<g pointer-events="none"><svg x="-224" y="-199" width="448" height="398" viewBox="-224 -199 448 398" overflow="hidden">'+overlay+'</svg><circle cx="'+x+'" cy="'+y+'" r="14" fill="none" stroke="white" stroke-width="2"/><g transform="translate('+bx+' '+by+')"><rect x="-61" y="-13" width="122" height="26" rx="9" fill="#941633" stroke="#ffabb5"/><text text-anchor="middle" y="4.5" font-size="12" font-weight="bold" fill="white">无法放置 · '+msg+'</text></g></g>'
 }
+let showHints=false,spots=[],risk=''
+function assess(){
+ spots=g.pieces.map(({a})=>cells.filter(p=>fit(a,p)))
+ const total=spots.reduce((n,list)=>n+list.length,0)
+ risk=!total?'':total<=2?'critical':total<=6||spots.filter(list=>list.length).length===1?'warn':''
+ if(!risk)showHints=false
+ $('moves').hidden=!risk
+ $('moves').textContent=showHints?'隐藏落点':'查看落点'
+ $('moves').setAttribute('aria-pressed',String(showHints))
+ $('hint').className=risk
+}
+function guidance(){
+ const prefix=risk==='critical'?'濒死 · ':risk?'危险 · ':''
+ if(!spots[sel]?.length)return prefix+'当前棋子无处可放，请换一块'
+ if(showHints)return prefix+'绿色圆点标出可放位置（'+spots[sel].length+' 处）'
+ return risk?prefix+'可选位置有限，请谨慎落子':'点选棋子再点棋盘，或拖动棋子对准落点'
+}
+$('moves').onclick=()=>{showHints=!showHints;draw()}
 function preview(p){
  const {a}=g.pieces[sel],keys=p&&fit(a,p),clear=keys?new Set(full(keys).flat()):new Set()
  board.style.cursor=p&&!keys?'not-allowed':'crosshair'
  board.innerHTML=cells.map(point=>{
  const k=String(point)
  return hex(point,clear.has(k)?'#fff3b8':keys?.includes(k)?tint(a):colors[g.map[k]]||g.map[k]||'#213650',keys&&String(p)===k)
- }).join('')+(p&&!keys?warning(a,p):'')
+ }).join('')+(showHints?spots[sel].map(pos=>{
+  const [x,y]=xy(pos)
+  return '<circle pointer-events="none" cx="'+x+'" cy="'+y+'" r="6" stroke="#0d392d" stroke-width="2" fill="#67ff95"/>'
+ }).join(''):'')+(p&&!keys?warning(a,p):'')
 }
-function note(s='点选棋子再点棋盘，或拖动棋子对准落点'){
+function note(s=guidance()){
  clearTimeout(timer);$('hint').textContent=s
  if(arguments.length)timer=setTimeout(()=>note(),2400)
 }
 function draw(){
- preview();note();save()
+ assess();preview();note();save()
  $('score').textContent=g.score;$('best').textContent=best;$('rows').textContent=g.rows
  $('tray').innerHTML=g.pieces.map(({a},i)=>{
  const [x,y]=[0,1].map(d=>{const v=a.map(p=>xy(p)[d]);return (Math.min(...v)+Math.max(...v))/2})
- return '<button aria-label="棋子 '+(i+1)+'" data-i="'+i+'" class="'+(i===sel?'active':'')+'"><svg viewBox="'+(x-86)+' '+(y-76)+' 172 152">'+a.map((p,j)=>hex(p,tint(a),!j)).join('')+'</svg></button>'
+ return '<button aria-label="棋子 '+(i+1)+'" data-i="'+i+'" class="'+(i===sel?'active':'')+(spots[i].length?'':' blocked')+'"><svg viewBox="'+(x-86)+' '+(y-76)+' 172 152">'+a.map((p,j)=>hex(p,tint(a),!j)).join('')+'</svg></button>'
  }).join('')
 }
 function place(p){
@@ -427,7 +484,7 @@ function place(p){
  removed.forEach(k=>delete g.map[k])
  const points=100*cleared.length**2
  g.score+=points;g.rows+=cleared.length;best=Math.max(best,g.score)
- g.pieces[sel]=deal()
+ showHints=false;g.pieces[sel]=deal(g.pieces,sel)
  if(points)syncScore()
  const next=search(sel)
  if(next)sel=next.index
@@ -445,9 +502,9 @@ function ask(title,msg,label,action,back){
  $('ok').onclick=()=>{modal.close();action?.()}
  modal.showModal()
 }
-function restart(){if(!user)return;g=fresh();sel=0;draw()}
+function restart(){if(!user)return;showHints=false;g=fresh();sel=0;draw()}
 function endGame(){ask('本局结束','三块棋子都无处可放了。\n本局消除 '+g.rows+' 行，获得 '+g.score+' 分。','再来一局',restart)}
-$('help').onclick=()=>ask('玩法','选择四格棋子或单格棋子，点棋盘指定黑点的位置，也可以直接拖放。每放一块就补一块。红叉表示重叠或越界。\n\n横向、左斜或右斜填满整条线就会消除，颜色不限。一次消除 1 / 2 / 3 行分别得 100 / 400 / 900 分。\n\n棋子朝向固定，备选区不会出现形状与朝向完全相同的棋子。三块棋子都无处可放时自动结算。','知道了')
+$('help').onclick=()=>ask('玩法','选择四格棋子或单格棋子，点棋盘指定黑点的位置，也可以直接拖放。每放一块就补一块。红叉表示重叠或越界。\n\n横向、左斜或右斜填满整条线就会消除，颜色不限。一次消除 1 / 2 / 3 行分别得 100 / 400 / 900 分。\n\n棋子朝向固定，三块棋子类型各不相同。变暗表示无处可放，危险时可查看所选棋子的落点。本局低于 2000 分时，部分四格补牌会参考盘面。三块棋子都无处可放时自动结算。','知道了')
 $('reset').onclick=()=>ask('重新开始？','当前进度会清空，最高分保留。','重新开始',restart,'继续游戏')
 let trayTouch=false,originY=0
 function target(e){
