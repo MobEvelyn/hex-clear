@@ -87,15 +87,19 @@ main>*{grid-column:1}
 #board{width:min(100%,max(220px,calc((100svh - 335px)*1.12)))}
 }
 @media(max-height:500px) and (min-width:570px){#bonus{grid-column:2}#board{grid-row:1/7}}
-@media(max-width:779px) and (max-height:640px) and (min-height:501px){main{padding:2px 0}#board{width:min(100%,calc((100svh - 367px)*1.125))}#legend div,#bonus>div{height:25px}nav svg{height:48px}footer{margin-top:4px}}</style>
+@media(max-width:779px) and (max-height:640px) and (min-height:501px){main{padding:2px 0}#board{width:min(100%,calc((100svh - 367px)*1.125))}#legend div,#bonus>div{height:25px}nav svg{height:48px}footer{margin-top:4px}}footer button{flex:1;max-width:43%;padding:8px 2px;font-size:clamp(13px,3.5vw,15px)}
+#rotate{color:#78efe1}
+#chain{color:#ffd078;font-size:12px;font-weight:600;margin-left:4px}
+#modal{max-height:90svh;overflow:auto}
+</style>
 <div id="sky"></div>
 <main id="game" hidden inert>
 <header><h1>六角消消乐</h1><div><button id="account">登录</button> <button id="help" aria-label="玩法">?</button> <button id="reset" aria-label="重新开始">↻</button></div></header>
-<section><div>本局得分<b id="score">0</b></div><div>消除行数<b id="rows">0</b></div><div>最高分<b id="best">0</b></div></section>
+<section><div>本局得分<b id="score">0</b></div><div>消除行数<span id="chain"></span><b id="rows">0</b></div><div>最高分<b id="best">0</b></div></section>
 <svg id="board" viewBox="-225 -200 450 400" aria-label="六角棋盘"></svg>
 <div id="hint" aria-live="polite"></div>
 <nav id="tray"></nav>
-<footer><button id="moves" class="primary" hidden>查看落点</button><button id="rank">排行榜</button></footer>
+<footer><button id="rotate">↻ 旋转 60°</button><button id="moves" class="primary" hidden>查看落点</button><button id="rank">排行榜</button></footer>
 <aside id="bonus"><div>消除奖励<small>每格加分</small></div><article id="legend"></article></aside></main>
 <dialog id="modal"><h2 id="titleText"></h2><p id="message"></p><button id="cancel">继续游戏</button> <button class="primary" id="ok">好的</button></dialog>
 <dialog id="auth">
@@ -241,7 +245,7 @@ function repairTray(){
 function fresh(){
  const pieces=[]
  while(pieces.length<3)pieces.push(deal(pieces))
- return {map:{},pieces,score:0,rows:0}
+ return {map:{},pieces,score:0,rows:0,combo:0}
 }
 let g=fresh(),best=0,sel=0,drag=null,timer
 // Configure only the public project URL and publishable key.
@@ -256,7 +260,7 @@ function loadGame(){
   const oldOpening=!data.g.score&&!Object.keys(data.g.map).length&&
    [shapes.at(-2),shapes[1],shapes.at(-1)].every((a,i)=>signature(data.g.pieces[i].a)===signature(a))
   if(data.version!==2&&oldOpening)return
-  g=data.g;sel=data.sel;repairTray()
+  g=data.g;g.combo??=0;sel=data.sel;repairTray()
  }}catch{}
 }
 function save(){if(!user)return;try{localStorage.setItem(storageKey(),JSON.stringify({version:2,g,best,sel}))}catch{}}
@@ -434,10 +438,17 @@ function fit(a,[q,r]){
  return keys.every(k=>valid.has(k)&&g.map[k]===undefined)?keys:null
 }
 function full(keys){return lines.filter(l=>l.every(k=>g.map[k]!==undefined||keys.includes(k)))}
+function canTurn(a){
+ return orientations[family(a)].some(([,shape])=>cells.some(p=>fit(shape,p)))
+}
 function search(start){
  for(let i=0;i<3;i++){
   const index=(start+i)%3
   if(cells.some(p=>fit(g.pieces[index].a,p)))return {index}
+ }
+ for(let i=0;i<3;i++){
+  const index=(start+i)%3
+  if(canTurn(g.pieces[index].a))return {index}
  }
  return null
 }
@@ -474,10 +485,21 @@ function warning(a,[q,r]){
  return '<g pointer-events="none"><svg x="-224" y="-199" width="448" height="398" viewBox="-224 -199 448 398" overflow="hidden">'+overlay+'</svg><circle cx="'+x+'" cy="'+y+'" r="14" fill="none" stroke="white" stroke-width="2"/><g transform="translate('+bx+' '+by+')"><rect x="-61" y="-13" width="122" height="26" rx="9" fill="#941633" stroke="#ffabb5"/><text text-anchor="middle" y="4.5" font-size="12" font-weight="bold" fill="white">无法放置 · '+msg+'</text></g></g>'
 }
 let showHints=false,spots=[],risk=''
+const pieceColor=piece=>piece.color||tint(piece.a)
+$('rotate').onclick=()=>{
+ if(!user||drag!==null)return
+ const piece=g.pieces[sel]
+ if(piece.a.length===1)return
+ piece.color=pieceColor(piece)
+ piece.a=turn(piece.a)
+ draw()
+}
 function assess(){
+ $('rotate').disabled=g.pieces[sel].a.length===1
+ $('chain').textContent=g.combo>1?g.combo+'连击':''
  spots=g.pieces.map(({a})=>cells.filter(p=>fit(a,p)))
  const total=spots.reduce((n,list)=>n+list.length,0)
- risk=!total?'':total<=2?'critical':total<=6||spots.filter(list=>list.length).length===1?'warn':''
+ risk=!total?(g.pieces.some(t=>canTurn(t.a))?'critical':''):total<=2?'critical':total<=6||spots.filter(list=>list.length).length===1?'warn':''
  if(!risk)showHints=false
  $('moves').hidden=!risk
  $('moves').textContent=showHints?'隐藏落点':'查看落点'
@@ -486,9 +508,9 @@ function assess(){
 }
 function guidance(){
  const prefix=risk==='critical'?'濒死 · ':risk?'危险 · ':''
- if(!spots[sel]?.length)return prefix+'当前棋子无处可放，请换一块'
+ if(!spots[sel]?.length)return prefix+(canTurn(g.pieces[sel].a)?'当前方向放不下，试试旋转':'此棋子旋转后也放不下，请换一块')
  if(showHints)return prefix+'绿色圆点标出可放位置（'+spots[sel].length+' 处）'
- return risk?prefix+'仅剩 '+spots.flat().length+' 个可用落点':'点选棋子再点棋盘，或拖动棋子对准落点'
+ return risk?prefix+'仅剩 '+spots.flat().length+' 个当前方向落点':'点选棋子再点棋盘，或拖动棋子对准落点'
 }
 $('moves').onclick=()=>{showHints=!showHints;draw()}
 function preview(p){
@@ -496,7 +518,7 @@ function preview(p){
  board.style.cursor=p&&!keys?'not-allowed':'crosshair'
  board.innerHTML=cells.map(point=>{
  const k=String(point)
- return hex(point,clear.has(k)?'#fff3b8':keys?.includes(k)?tint(a):colors[g.map[k]]||g.map[k]||'#213650',keys&&String(p)===k)
+ return hex(point,clear.has(k)?'#fff3b8':keys?.includes(k)?pieceColor(g.pieces[sel]):colors[g.map[k]]||g.map[k]||'#213650',keys&&String(p)===k)
  }).join('')+(showHints?spots[sel].map(pos=>{
   const [x,y]=xy(pos)
   return '<circle pointer-events="none" cx="'+x+'" cy="'+y+'" r="6" stroke="#0d392d" stroke-width="2" fill="#67ff95"/>'
@@ -511,18 +533,23 @@ function draw(){
  $('score').textContent=g.score;$('best').textContent=best;$('rows').textContent=g.rows
  $('tray').innerHTML=g.pieces.map(({a},i)=>{
  const [x,y]=[0,1].map(d=>{const v=a.map(p=>xy(p)[d]);return (Math.min(...v)+Math.max(...v))/2})
- return '<button aria-label="棋子 '+(i+1)+'" data-i="'+i+'" class="'+(i===sel?'active':'')+(spots[i].length?'':' blocked')+'"><svg viewBox="'+(x-86)+' '+(y-76)+' 172 152">'+a.map((p,j)=>hex(p,tint(a),!j)).join('')+'</svg></button>'
+ return '<button aria-label="棋子 '+(i+1)+'" data-i="'+i+'" class="'+(i===sel?'active':'')+(spots[i].length?'':' blocked')+'"><svg viewBox="'+(x-86)+' '+(y-76)+' 172 152">'+a.map((p,j)=>hex(p,pieceColor(g.pieces[i]),!j)).join('')+'</svg></button>'
  }).join('')
+}
+function lineScore(n){
+ return 100*n*n+400*Math.max(0,n-3)**2
 }
 function place(p){
  if(!user)return
  const piece=g.pieces[sel],keys=fit(piece.a,p)
  if(!keys){preview(p);note('这里放不下，换个位置或换块棋子');return}
  const cleared=full(keys),removed=new Set(cleared.flat())
- keys.forEach(k=>g.map[k]=tint(piece.a))
+ keys.forEach(k=>g.map[k]=pieceColor(piece))
  const bonus=colorBonus(cleared)
  removed.forEach(k=>delete g.map[k])
- const points=100*cleared.length**2+bonus
+ g.combo=cleared.length?(g.combo||0)+1:0
+ const chainBonus=Math.max(0,g.combo-1)*100
+ const points=lineScore(cleared.length)+bonus+chainBonus
  g.score+=points;g.rows+=cleared.length;best=Math.max(best,g.score)
  showHints=false;g.pieces[sel]=deal(g.pieces,sel)
  if(points)syncScore()
@@ -531,7 +558,7 @@ function place(p){
  draw()
  if(points){
  board.insertAdjacentHTML('beforeend',cells.filter(p=>removed.has(String(p))).map(p=>hex(p,'#ffdf87',false,'pop')).join(''))
- note('消除 '+cleared.length+' 行　+'+points+' 分（含颜色奖励 '+bonus+'）')
+ note(cleared.length+'消 +'+lineScore(cleared.length)+' · 颜色 +'+bonus+(chainBonus?' · '+g.combo+'连击 +'+chainBonus:'')+' = '+points)
  }
  if(!next)endGame()
 }
@@ -543,8 +570,16 @@ function ask(title,msg,label,action,back){
  modal.showModal()
 }
 function restart(){if(!user)return;showHints=false;g=fresh();sel=0;draw()}
-function endGame(){ask('本局结束','三块棋子都无处可放了。\n本局消除 '+g.rows+' 行，获得 '+g.score+' 分。','再来一局',restart)}
-$('help').onclick=()=>ask('玩法','选择四格棋子或单格棋子，点棋盘指定黑点的位置，也可以直接拖放。每放一块就补一块。红叉表示重叠或越界。\n\n横向、左斜或右斜填满整条线就会消除，颜色不限。一次消除 1 / 2 / 3 行基础分分别为 100 / 400 / 900 分。每条线的每格再按颜色加分，交叉格按所属消除线分别计分。\n\n棋子朝向固定，三块棋子类型各不相同。变暗表示无处可放，危险时可查看所选棋子的落点。本局低于 2000 分时，部分四格补牌会参考盘面。三块棋子都无处可放时自动结算。','知道了')
+function endGame(){ask('本局结束','三块棋子旋转后都无处可放了。\n本局消除 '+g.rows+' 行，获得 '+g.score+' 分。','再来一局',restart)}
+$('help').onclick=()=>ask('玩法',`点选或拖动棋子，用黑点对准落点。四格棋子可免费顺时针旋转 60°，颜色和分值不变。变暗表示当前方向放不下，危险时可查看落点。
+
+多消 · 一手填满横向或斜向的多条线。1 至 6 消依次得 100、400、900、2000、4100、7200 分。超过 3 消，按 100 × 行数² 加 400 ×（行数 − 3）² 计算。
+
+颜色 · 每条消除线逐格加分，交叉格按各条线分别计算。
+
+连击 · 连续落子都有消除，从第 2 手起额外加 100、200、300… 分。多消只算一手。落子未消除时归零。
+
+低于 2000 分时部分四格补牌会参考盘面。所有棋子在所有方向都放不下才结束。`,'知道了')
 $('reset').onclick=()=>ask('重新开始？','当前进度会清空，最高分保留。','重新开始',restart,'继续游戏')
 let trayTouch=false,originY=0
 function target(e){
