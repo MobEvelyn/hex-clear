@@ -48,9 +48,10 @@ main{width:min(96vw,850px);display:grid;grid-template-columns:1fr 1fr;align-item
 header,section,nav,footer,#hint{grid-column:2;margin:0}
 #account{max-width:85px}nav svg{height:56px}
 }
+[hidden]{display:none!important}#welcome{color:#79ecdb;letter-spacing:3px;margin-bottom:12px}
 </style>
 <div id="sky"></div>
-<main>
+<main id="game" hidden inert>
 <header><h1>六角消消乐</h1><div><button id="account">登录</button> <button id="help" aria-label="玩法">?</button> <button id="reset" aria-label="重新开始">↻</button></div></header>
 <section><div>本局得分<b id="score">0</b></div><div>消除行数<b id="rows">0</b></div><div>最高分<b id="best">0</b></div></section>
 <svg id="board" viewBox="-225 -200 450 400" aria-label="六角棋盘"></svg>
@@ -60,6 +61,7 @@ header,section,nav,footer,#hint{grid-column:2;margin:0}
 </main>
 <dialog id="modal"><h2 id="titleText"></h2><p id="message"></p><button id="cancel">继续游戏</button> <button class="primary" id="ok">好的</button></dialog>
 <dialog id="auth">
+<div id="welcome">六角消消乐 · 登录后游玩</div>
 <h2 id="heading"></h2>
 <form id="credentials" hidden>
 <label>昵称<input id="nickname" autocomplete="username" maxlength="16" required placeholder="2–16 位中文、字母、数字或下划线"></label>
@@ -116,8 +118,8 @@ const orientations=types.map(shape=>{
  return [...unique.entries()]
 })
 const pick=list=>list[Math.floor(Math.random()*list.length)]
-function deal(){
- const occupied=new Set(g.pieces.map(p=>signature(p.a)))
+function deal(hand=g.pieces){
+ const occupied=new Set(hand.map(p=>signature(p.a)))
  const choices=orientations.map(group=>group.filter(([key])=>!occupied.has(key))).filter(group=>group.length)
  return {a:pick(pick(choices))[1]}
 }
@@ -129,17 +131,28 @@ function repairTray(){
   seen.add(signature(g.pieces[i].a))
  })
 }
-const fresh=()=>({map:{},pieces:[shapes.at(-2),shapes[1],shapes.at(-1)].map(a=>({a})),score:0,rows:0})
+function fresh(){
+ const pieces=[]
+ while(pieces.length<3)pieces.push(deal(pieces))
+ return {map:{},pieces,score:0,rows:0}
+}
 let g=fresh(),best=0,sel=0,drag=null,timer
 // Configure only the public project URL and publishable key.
 const projectUrl='https://piyqkgylyeuzoyuxxpng.supabase.co', publishableKey='sb_publishable_kTPFacwqlFqg0KJbSbAT3A_gBpKWEGe'
 let db,user=null,register=false,cloudBest=-1,epoch=0
-const storageKey=()=>user?'hex2:'+user.id:'starHex1'
+const storageKey=()=>'hex2:'+user.id
 function loadGame(){
  g=fresh();best=0;sel=0
- try{let data=JSON.parse(localStorage.getItem(storageKey()));if(data){g=data.g;best=data.best;sel=data.sel;repairTray()}}catch{}
+ try{let data=JSON.parse(localStorage.getItem(storageKey()));if(data){
+  best=data.best
+  // Replace only the previous demo opening, before any moves.
+  const oldOpening=!data.g.score&&!Object.keys(data.g.map).length&&
+   [shapes.at(-2),shapes[1],shapes.at(-1)].every((a,i)=>signature(data.g.pieces[i].a)===signature(a))
+  if(data.version!==2&&oldOpening)return
+  g=data.g;sel=data.sel;repairTray()
+ }}catch{}
 }
-function save(){try{localStorage.setItem(storageKey(),JSON.stringify({g,best,sel}))}catch{}}
+function save(){if(!user)return;try{localStorage.setItem(storageKey(),JSON.stringify({version:2,g,best,sel}))}catch{}}
 function alias(name){
  const bytes=new TextEncoder().encode(name.normalize('NFKC').toLowerCase())
  return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')+'@hexplayers.example.com'
@@ -165,7 +178,16 @@ function changeUser(next){
  if((next?.id||null)===(user?.id||null))return
  epoch++;user=next;cloudBest=-1;drag=null
  $('account').textContent=user?.user_metadata?.nickname|| (user?'我的账号':'登录')
- modal.close();$('auth').close();loadGame();draw();syncScore()
+ modal.close()
+ $('game').hidden=$('game').inert=!user
+ if(!user){
+  g=fresh();sel=best=0
+  board.replaceChildren();$('tray').replaceChildren()
+  $('password').value=''
+  panel(false)
+  return
+ }
+ $('auth').close();loadGame();draw();syncScore()
  if(!search(sel))endGame()
 }
 let connecting=null,attempt=0,panelId=0,ranking=false
@@ -180,7 +202,18 @@ async function initCloud(){
     new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('timeout')),9000)})
    ])
    const client=createClient(projectUrl,publishableKey)
-   client.auth.onAuthStateChange((event,session)=>setTimeout(()=>changeUser(session?.user||null),0))
+   client.auth.onAuthStateChange((event,session)=>{
+    if(event==='SIGNED_OUT'){changeUser(null);return}
+    if(!session||session.user.id===user?.id)return
+    const version=epoch
+    setTimeout(async()=>{
+     if(version!==epoch)return
+     try{
+      const {data,error}=await client.auth.getUser(session.access_token)
+      if(!error&&data.user&&version===epoch)changeUser(data.user)
+     }catch{} // Keep the login form available if restoration fails.
+    },0)
+   })
    db=client
    return
   }catch{
@@ -195,7 +228,8 @@ function connect(){
  return connecting
 }
 $('switchMode').onclick=()=>mode(!register)
-$('dismiss').onclick=()=>$('auth').close()
+$('dismiss').onclick=()=>{if(user)$('auth').close()}
+$('auth').oncancel=e=>{if(!user)e.preventDefault()}
 $('auth').onclose=()=>{$('password').value=''}
 $('credentials').onsubmit=async e=>{
  e.preventDefault()
@@ -217,6 +251,9 @@ $('logout').onclick=async()=>{
  if(!error)changeUser(null);else $('status').textContent='退出失败，请稍后重试'
 }
 async function panel(rank){
+ if(!user)rank=false
+ $('dismiss').hidden=!user
+ $('welcome').hidden=!!user
  const request=++panelId
  ranking=rank
  $('retry').hidden=true
@@ -231,7 +268,7 @@ async function panel(rank){
   await connect()
   if(request!==panelId||!$('auth').open)return
   if(!db){
-   $('status').textContent='连接暂时失败，请检查网络后重试。也可以关闭窗口继续游客游戏。'
+   $('status').textContent='连接暂时失败，请检查网络后重试。登录成功后即可游玩。'
    $('retry').hidden=false
    return
   }
@@ -260,7 +297,6 @@ window.addEventListener('online',()=>{
  else if(!db)connect()
  else syncScore()
 })
-loadGame()
 function fit(a,[q,r]){
  const keys=a.map(([x,y])=>String([q+x,r+y]))
  return keys.every(k=>valid.has(k)&&g.map[k]===undefined)?keys:null
@@ -314,6 +350,7 @@ function draw(){
  }).join('')
 }
 function place(p){
+ if(!user)return
  const piece=g.pieces[sel],keys=fit(piece.a,p)
  if(!keys){preview(p);note('这里放不下，换个位置或换块棋子');return}
  const cleared=full(keys),removed=new Set(cleared.flat())
@@ -339,7 +376,7 @@ function ask(title,msg,label,action,back){
  $('ok').onclick=()=>{modal.close();action?.()}
  modal.showModal()
 }
-function restart(){g=fresh();sel=0;draw()}
+function restart(){if(!user)return;g=fresh();sel=0;draw()}
 function endGame(){ask('本局结束','三块棋子都无处可放了。\n本局消除 '+g.rows+' 行，获得 '+g.score+' 分。','再来一局',restart)}
 $('help').onclick=()=>ask('玩法','选择四格棋子或单格棋子，点棋盘指定黑点的位置，也可以直接拖放。每放一块就补一块。红叉表示重叠或越界。\n\n横向、左斜或右斜填满整条线就会消除，颜色不限。一次消除 1 / 2 / 3 行分别得 100 / 400 / 900 分。\n\n棋子朝向固定，备选区不会出现形状与朝向完全相同的棋子。三块棋子都无处可放时自动结算。','知道了')
 $('reset').onclick=()=>ask('重新开始？','当前进度会清空，最高分保留。','重新开始',restart,'继续游戏')
@@ -352,17 +389,16 @@ function target(e){
  return cells.find(p=>{const [a,b]=xy(p),dx=Math.abs(x-a),dy=Math.abs(y-b);return dx<=20&&dx+Math.sqrt(3)*dy<=40.001})
 }
 $('tray').onpointerdown=e=>{
- const b=e.target.closest('button');if(!b||drag||!e.isPrimary)return
+ const b=e.target.closest('button');if(!user||!b||drag||!e.isPrimary)return
  trayTouch=true;originY=e.clientY;sel=+b.dataset.i;drag=e.pointerId;$('tray').setPointerCapture(drag);draw()
 }
 $('tray').onclick=e=>{if(e.detail===0){sel=+e.target.closest('button').dataset.i;draw()}}
-board.onpointerdown=e=>{if(e.isPrimary&&drag===null){trayTouch=false;drag=e.pointerId;board.setPointerCapture(drag);preview(target(e))}}
+board.onpointerdown=e=>{if(user&&e.isPrimary&&drag===null){trayTouch=false;drag=e.pointerId;board.setPointerCapture(drag);preview(target(e))}}
 document.onpointermove=e=>{if(e.pointerId===drag||(!drag&&e.pointerType==='mouse'&&board.contains(e.target)))preview(target(e))}
 board.onpointerleave=()=>{if(drag===null)preview()}
 document.onpointerup=e=>{if(e.pointerId!==drag)return;drag=null;const p=target(e);if(p)place(p);else preview()}
 document.onpointercancel=()=>{drag=null;preview()}
-draw();if(!search(sel))endGame()
-connect()
+panel(false)
 </script></html>
 
 
