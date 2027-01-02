@@ -35,7 +35,13 @@ header button,footer button{min-height:44px;min-width:44px}
 #status{font-size:14px;color:#ffda9e;white-space:pre-line}
 #auth h2{margin:0 0 10px}
 #rankings{max-height:35svh;overflow:auto;text-align:left;padding-left:36px}
-#rankings span{float:right;color:#79ecdb}
+#rankings{padding:0;font-size:14px;font-variant-numeric:tabular-nums}
+#rankings li{display:grid;grid-template-columns:2.4em minmax(0,1fr) 5em 4.3em;align-items:center;border-bottom:1px solid #ffffff16;padding:6px 0}
+#rankings li:first-child{position:sticky;top:0;background:#182940;color:#adc1da;font-size:13px}
+#rankings span:nth-child(2){overflow-wrap:anywhere}
+#rankings span:nth-child(n+3){text-align:right}
+#rankings li:not(:first-child) span:nth-child(3){color:#79ecdb;font-weight:bold}
+#auth:has(#rankings:not([hidden])){width:min(94vw,440px);padding:16px}
 @media(max-width:600px),(max-height:760px){
 main{padding:6px 0}section{margin:5px 0}#hint{margin:6px 0;font-size:12px}
 #board{width:min(100%,max(210px,calc((100svh - 306px - env(safe-area-inset-top) - env(safe-area-inset-bottom))*1.125)))}
@@ -247,15 +253,17 @@ function fresh(){
  while(pieces.length<3)pieces.push(deal(pieces))
  return {map:{},pieces,score:0,rows:0,combo:0}
 }
+let bestRows=null
 let g=fresh(),best=0,sel=0,drag=null,timer
 // Configure only the public project URL and publishable key.
 const projectUrl='https://piyqkgylyeuzoyuxxpng.supabase.co', publishableKey='sb_publishable_kTPFacwqlFqg0KJbSbAT3A_gBpKWEGe'
 let db,user=null,register=false,cloudBest=-1,epoch=0
 const storageKey=()=>'hex2:'+user.id
 function loadGame(){
- g=fresh();best=0;sel=0
+ g=fresh();best=0;bestRows=null;sel=0
  try{let data=JSON.parse(localStorage.getItem(storageKey()));if(data){
   best=data.best
+  bestRows=data.bestRows??(best>0&&data.g.score===best?data.g.rows:null)
   // Replace only the previous demo opening, before any moves.
   const oldOpening=!data.g.score&&!Object.keys(data.g.map).length&&
    [shapes.at(-2),shapes[1],shapes.at(-1)].every((a,i)=>signature(data.g.pieces[i].a)===signature(a))
@@ -263,7 +271,7 @@ function loadGame(){
   g=data.g;g.combo??=0;sel=data.sel;repairTray()
  }}catch{}
 }
-function save(){if(!user)return;try{localStorage.setItem(storageKey(),JSON.stringify({version:2,g,best,sel}))}catch{}}
+function save(){if(!user)return;try{localStorage.setItem(storageKey(),JSON.stringify({version:2,g,best,bestRows,sel}))}catch{}}
 function alias(name){
  const bytes=new TextEncoder().encode(name.normalize('NFKC').toLowerCase())
  return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')+'@hexplayers.example.com'
@@ -280,10 +288,11 @@ async function syncScore(){
  if(!user||cloudBest>=best)return
  const id=epoch
  try{
- const {data,error}=await db.rpc('hex_score',{points:best})
+ const {data,error}=await db.rpc('hex_record',{points:best,cleared:bestRows})
  if(error)throw error
  if(epoch!==id)return
- cloudBest=Math.max(cloudBest,data);best=Math.max(best,data);$('best').textContent=best;save()
+ if(data>best){best=data;bestRows=null}
+ cloudBest=Math.max(cloudBest,data);$('best').textContent=best;save()
  }catch{if(epoch===id)note('最高分已保存在本机，云端同步失败')}
 }
 function changeUser(next){
@@ -413,16 +422,24 @@ async function panel(rank){
  }
  if(!rank){if(user){$('status').textContent='个人最高分 '+best+' · 对局进度保存在本机';syncScore()}return}
  $('status').textContent='正在加载…'
- const {data,error}=await db.from('hex_scores').select('nickname,best').gt('best',0).order('best',{ascending:false}).order('nickname').limit(50)
+ await syncScore()
+ const {data,error}=await db.from('hex_scores').select('nickname,best,best_rows').gt('best',0).order('best',{ascending:false}).order('nickname').limit(50)
  if(request!==panelId||!$('auth').open)return
  $('retry').hidden=!error
- $('status').textContent=error?'暂时无法读取排行榜':data.length?'个人最佳 · 前 50 名':'还没有上榜记录'
+ $('status').textContent=error?'暂时无法读取排行榜':data.length?'最高分当局的消除行数 · 前 50 名'+(data.some(r=>r.best_rows==null)?'\n— 表示旧记录暂无行数':''):'还没有上榜记录'
  if(error)return
  $('rankings').replaceChildren()
- for(const row of data){
- const item=document.createElement('li'),score=document.createElement('span')
- score.textContent=row.best;item.append(score,document.createTextNode(row.nickname));$('rankings').append(item)
+ function addRow(values){
+  const item=document.createElement('li')
+  for(const value of values){
+   const cell=document.createElement('span')
+   cell.textContent=value
+   item.append(cell)
+  }
+  $('rankings').append(item)
  }
+ if(data.length)addRow(['排名','昵称','最高分','消除行数'])
+ data.forEach((row,i)=>addRow([i+1,row.nickname,row.best,row.best_rows??'—']))
  $('rankings').hidden=false
 }
 $('account').onclick=()=>panel(false)
@@ -550,7 +567,7 @@ function place(p){
  g.combo=cleared.length?(g.combo||0)+1:0
  const chainBonus=Math.max(0,g.combo-1)*100
  const points=lineScore(cleared.length)+bonus+chainBonus
- g.score+=points;g.rows+=cleared.length;best=Math.max(best,g.score)
+ g.score+=points;g.rows+=cleared.length;if(g.score>best||(g.score===best&&bestRows==null&&points)){best=g.score;bestRows=g.rows;if(cloudBest===best)cloudBest=-1}
  showHints=false;g.pieces[sel]=deal(g.pieces,sel)
  if(points)syncScore()
  const next=search(sel)
